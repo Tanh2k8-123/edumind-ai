@@ -44,8 +44,7 @@ Trong Vercel Project Settings (`Settings → Build and Deployment`):
 1. **Root Directory:** đặt thành `apps/web` (bắt buộc cho pnpm monorepo để Vercel tự nhận Next.js và dùng [`apps/web/vercel.json`](../apps/web/vercel.json)).
 2. **Framework Preset:** `Next.js` (tự động nhận).
 3. **Environment Variables:**
-   - Khi chưa deploy Backend: có thể bỏ trống — giao diện đã tích hợp **Interactive Demo Mode** để trải nghiệm ngay RAG streaming + Citation + chặn Prompt Injection + Cảnh báo sớm.
-   - Khi đã deploy Backend (`apps/api`): thêm biến `NEXT_PUBLIC_API_URL=https://<api-domain>/api/v1`, đồng thời thêm domain Vercel (`https://<your-app>.vercel.app`) vào biến `CORS_ORIGINS` ở phía Backend.
+   - Thêm biến `NEXT_PUBLIC_API_URL=https://<api-domain>/api/v1` trỏ tới Backend (`apps/api`), đồng thời thêm domain Vercel (`https://<your-app>.vercel.app`) vào biến `CORS_ORIGINS` ở phía Backend.
 
 ## 4. Triển khai Backend Free-Tier (Cloud Run / VPS)
 

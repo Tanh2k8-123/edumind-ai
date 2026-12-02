@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from 'react';
 import {
-  API_BASE,
   apiFetch,
   AuthUser,
   CitationItem,
@@ -11,13 +10,6 @@ import {
   RiskAlertItem,
   streamRagChat,
 } from '../lib/api';
-import {
-  DEMO_ALERTS,
-  DEMO_COURSES,
-  DEMO_DOCUMENTS,
-  DEMO_USERS,
-  runDemoRag,
-} from '../lib/demo-data';
 
 interface ChatTurn {
   role: 'user' | 'assistant';
@@ -30,7 +22,6 @@ interface ChatTurn {
 export default function HomePage() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [demoMode, setDemoMode] = useState(false);
 
   // Login form state
   const [email, setEmail] = useState('lecturer.ai@cmc.edu.vn');
@@ -61,36 +52,19 @@ export default function HomePage() {
   const [scanning, setScanning] = useState(false);
 
   useEffect(() => {
-    if (!token || demoMode) return;
+    if (!token) return;
     apiFetch<CourseItem[]>('/courses', {}, token)
       .then((list) => {
         setCourses(list);
         if (list.length > 0) setSelectedCourseId(list[0].id);
       })
       .catch((err) => setAuthError((err as Error).message));
-  }, [token, demoMode]);
+  }, [token]);
 
   useEffect(() => {
     if (!token || !selectedCourseId) return;
-    if (demoMode) {
-      setDocs(DEMO_DOCUMENTS[selectedCourseId] ?? []);
-      setAlerts(DEMO_ALERTS);
-      return;
-    }
     refreshCourseData(selectedCourseId, token, user?.role);
-  }, [token, selectedCourseId, user?.role, demoMode]);
-
-  function enterDemoMode(role: 'LECTURER' | 'STUDENT') {
-    setDemoMode(true);
-    setToken('demo-jwt-token');
-    setUser(DEMO_USERS[role]);
-    setCourses(DEMO_COURSES);
-    setSelectedCourseId(DEMO_COURSES[0].id);
-    setDocs(DEMO_DOCUMENTS[DEMO_COURSES[0].id] ?? []);
-    setAlerts(DEMO_ALERTS);
-    setChatLog([]);
-    setAuthError(null);
-  }
+  }, [token, selectedCourseId, user?.role]);
 
   async function refreshCourseData(courseId: string, jwt: string, role?: string) {
     try {
@@ -144,29 +118,16 @@ export default function HomePage() {
   async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file || !token || !selectedCourseId) return;
-    if (demoMode) {
-      setDocs((prev) => [
-        {
-          id: crypto.randomUUID(),
-          originalName: file.name,
-          status: 'READY',
-          pageCount: 12,
-          chunkCount: 18,
-          errorMessage: null,
-          createdAt: new Date().toISOString(),
-        },
-        ...prev,
-      ]);
-      setDocStatusMsg(`[Demo] Đã mô phỏng ingest "${file.name}" qua BullMQ -> READY.`);
-      e.target.value = '';
-      return;
-    }
     setUploading(true);
     setDocStatusMsg(null);
     try {
       const formData = new FormData();
       formData.append('file', file);
-      await apiFetch(`/courses/${selectedCourseId}/documents`, { method: 'POST', body: formData }, token);
+      await apiFetch(
+        `/courses/${selectedCourseId}/documents`,
+        { method: 'POST', body: formData },
+        token,
+      );
       setDocStatusMsg(`Đã tải lên "${file.name}" và đưa vào hàng đợi BullMQ xử lý.`);
       await refreshCourseData(selectedCourseId, token, user?.role);
     } catch (err) {
@@ -185,33 +146,6 @@ export default function HomePage() {
     setQuestion('');
     setStreaming(true);
     setChatLog((prev) => [...prev, { role: 'user', content: q }, { role: 'assistant', content: '' }]);
-
-    if (demoMode) {
-      const result = runDemoRag(q);
-      const words = result.answer.split(' ');
-      for (let i = 0; i < words.length; i++) {
-        await new Promise((r) => setTimeout(r, 18));
-        const delta = (i === 0 ? '' : ' ') + words[i];
-        setChatLog((prev) => {
-          const copy = [...prev];
-          const last = copy[copy.length - 1];
-          if (last?.role === 'assistant') last.content += delta;
-          return copy;
-        });
-      }
-      setChatLog((prev) => {
-        const copy = [...prev];
-        const last = copy[copy.length - 1];
-        if (last?.role === 'assistant') {
-          last.citations = result.citations;
-          last.guardrailFlags = result.guardrailFlags;
-          last.promptVersion = 1;
-        }
-        return copy;
-      });
-      setStreaming(false);
-      return;
-    }
 
     try {
       await streamRagChat({
@@ -263,13 +197,6 @@ export default function HomePage() {
 
   async function handleScanRisks() {
     if (!token || !selectedCourseId) return;
-    if (demoMode) {
-      setScanning(true);
-      await new Promise((r) => setTimeout(r, 400));
-      setAlerts(DEMO_ALERTS);
-      setScanning(false);
-      return;
-    }
     setScanning(true);
     try {
       await apiFetch(`/courses/${selectedCourseId}/risk-alerts/scan`, { method: 'POST' }, token);
@@ -284,16 +211,6 @@ export default function HomePage() {
     status: 'ACKNOWLEDGED' | 'DISMISSED' | 'RESOLVED',
   ) {
     if (!token || !selectedCourseId) return;
-    if (demoMode) {
-      setAlerts((prev) =>
-        prev.map((a) =>
-          a.id === alertId
-            ? { ...a, status, reviewNote: `Giảng viên cập nhật trạng thái: ${status}` }
-            : a,
-        ),
-      );
-      return;
-    }
     await apiFetch(
       `/risk-alerts/${alertId}/review`,
       {
@@ -311,7 +228,7 @@ export default function HomePage() {
         <div className="card">
           <h1 style={{ marginTop: 0, fontSize: '1.5rem' }}>EduMind AI — CMC Uni</h1>
           <p style={{ color: 'var(--muted)', marginTop: 0 }}>
-            Đăng nhập để trải nghiệm Trợ lý học tập Hybrid RAG & Cảnh báo sớm sinh viên.
+            Đăng nhập để sử dụng Trợ lý học tập Hybrid RAG & Cảnh báo sớm sinh viên.
           </p>
 
           <form onSubmit={handleLogin}>
@@ -345,7 +262,7 @@ export default function HomePage() {
             <div className="field">
               <label htmlFor="password">Mật khẩu</label>
               <span id="password-hint" className="hint">
-                Tối thiểu 8 ký tự (mặc định seed: EduMind@2026)
+                Tối thiểu 8 ký tự (mật khẩu mặc định sau seed: EduMind@2026)
               </span>
               <input
                 id="password"
@@ -382,28 +299,8 @@ export default function HomePage() {
           </form>
 
           <hr style={{ margin: '1.25rem 0', border: 0, borderTop: '1px solid var(--border)' }} />
-          <div style={{ fontSize: '0.84rem', color: 'var(--muted)', marginBottom: '1rem' }}>
-            <strong>Trải nghiệm ngay trên Vercel (không cần bật Backend):</strong>
-            <div style={{ display: 'flex', gap: '0.45rem', marginTop: '0.45rem', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => enterDemoMode('LECTURER')}
-              >
-                Vào Demo (Giảng viên)
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => enterDemoMode('STUDENT')}
-              >
-                Vào Demo (Sinh viên)
-              </button>
-            </div>
-          </div>
-
           <div style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>
-            <strong>Điền nhanh tài khoản Backend ({API_BASE}):</strong>
+            <strong>Chọn nhanh tài khoản đã seed:</strong>
             <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.4rem', flexWrap: 'wrap' }}>
               <button
                 type="button"
@@ -440,8 +337,7 @@ export default function HomePage() {
       <header className="header-bar">
         <div>
           <strong style={{ fontSize: '1.15rem' }}>EduMind AI</strong>{' '}
-          <span className="badge badge-neutral">{user.role}</span>{' '}
-          {demoMode && <span className="badge badge-medium">INTERACTIVE DEMO MODE</span>}
+          <span className="badge badge-neutral">{user.role}</span>
           <div style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
             {user.fullName} ({user.email})
           </div>
@@ -455,7 +351,11 @@ export default function HomePage() {
             id="course-select"
             value={selectedCourseId}
             onChange={(e) => setSelectedCourseId(e.target.value)}
-            style={{ padding: '0.45rem 0.65rem', borderRadius: 8, border: '1px solid var(--border)' }}
+            style={{
+              padding: '0.45rem 0.65rem',
+              borderRadius: 8,
+              border: '1px solid var(--border)',
+            }}
           >
             {courses.map((c) => (
               <option key={c.id} value={c.id}>
@@ -469,7 +369,6 @@ export default function HomePage() {
             onClick={() => {
               setToken(null);
               setUser(null);
-              setDemoMode(false);
               setChatLog([]);
             }}
           >
@@ -588,8 +487,19 @@ export default function HomePage() {
 
       {activeTab === 'docs' && (
         <section className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
-            <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Kho tài liệu môn học (PDF / DOCX / PPTX / MD)</h2>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+              marginBottom: '1rem',
+            }}
+          >
+            <h2 style={{ margin: 0, fontSize: '1.1rem' }}>
+              Kho tài liệu môn học (PDF / DOCX / PPTX / MD)
+            </h2>
             <div style={{ display: 'flex', gap: '0.5rem' }}>
               <button
                 type="button"
@@ -613,9 +523,16 @@ export default function HomePage() {
             </div>
           </div>
 
-          {docStatusMsg && <p style={{ fontSize: '0.9rem', color: 'var(--primary)' }}>{docStatusMsg}</p>}
+          {docStatusMsg && (
+            <p style={{ fontSize: '0.9rem', color: 'var(--primary)' }}>{docStatusMsg}</p>
+          )}
 
-          <div tabIndex={0} role="region" aria-labelledby="docs-table-caption" className="table-wrapper">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-labelledby="docs-table-caption"
+            className="table-wrapper"
+          >
             <table className="data-table">
               <caption id="docs-table-caption">Danh sách tài liệu đã tải lên môn học</caption>
               <thead>
@@ -657,7 +574,16 @@ export default function HomePage() {
 
       {activeTab === 'alerts' && isStaff && (
         <section className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+              marginBottom: '1rem',
+            }}
+          >
             <h2 style={{ margin: 0, fontSize: '1.1rem' }}>
               Dashboard Cảnh báo sớm sinh viên (Rule Engine + Structured LLM)
             </h2>
@@ -666,7 +592,12 @@ export default function HomePage() {
             </button>
           </div>
 
-          <div tabIndex={0} role="region" aria-labelledby="alerts-table-caption" className="table-wrapper">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-labelledby="alerts-table-caption"
+            className="table-wrapper"
+          >
             <table className="data-table">
               <caption id="alerts-table-caption">
                 Danh sách sinh viên có dấu hiệu rủi ro học tập cần can thiệp
@@ -684,7 +615,8 @@ export default function HomePage() {
                 {alerts.length === 0 ? (
                   <tr>
                     <td colSpan={5} style={{ color: 'var(--muted)' }}>
-                      Chưa có cảnh báo nào. Bấm &quot;Chạy quét rủi ro ngay&quot; để phân tích lớp học.
+                      Chưa có cảnh báo nào. Bấm &quot;Chạy quét rủi ro ngay&quot; để phân tích lớp
+                      học.
                     </td>
                   </tr>
                 ) : (
