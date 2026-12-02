@@ -27,24 +27,28 @@ const ALLOWED_MIME_TYPES = new Set([
 @Injectable()
 export class DocumentsService implements OnApplicationShutdown {
   private readonly logger = new Logger(DocumentsService.name);
-  private readonly ingestQueue: Queue<IngestJobPayload>;
+  private readonly ingestQueue: Queue<IngestJobPayload> | null;
   private readonly uploadDir: string;
 
   constructor(
     @Inject(PG_DB) private readonly db: EduMindDb,
     config: ConfigService,
   ) {
-    const redisUrl = config.get<string>('REDIS_URL', 'redis://localhost:6379');
-    this.uploadDir = path.resolve(config.get<string>('UPLOAD_DIR', './storage/uploads'));
-    this.ingestQueue = new Queue<IngestJobPayload>(QUEUE_NAMES.DOCUMENT_INGEST, {
-      connection: { url: redisUrl },
-      defaultJobOptions: {
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 2000 },
-        removeOnComplete: 100,
-        removeOnFail: 200,
-      },
-    });
+    const redisUrl = config.get<string>('REDIS_URL', '').trim();
+    this.uploadDir = path.resolve(
+      config.get<string>('UPLOAD_DIR', process.env.VERCEL ? '/tmp/uploads' : './storage/uploads'),
+    );
+    this.ingestQueue = redisUrl
+      ? new Queue<IngestJobPayload>(QUEUE_NAMES.DOCUMENT_INGEST, {
+          connection: { url: redisUrl },
+          defaultJobOptions: {
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 2000 },
+            removeOnComplete: 100,
+            removeOnFail: 200,
+          },
+        })
+      : null;
   }
 
   /**
@@ -90,16 +94,18 @@ export class DocumentsService implements OnApplicationShutdown {
       })
       .returning();
 
-    try {
-      await this.ingestQueue.add('ingest', {
-        documentId: created.id,
-        courseId,
-        filePath: storagePath,
-        mimeType: resolvedMime,
-        originalName: file.originalname,
-      });
-    } catch (err) {
-      this.logger.warn(`Failed to enqueue ingest job (Redis down?): ${(err as Error).message}`);
+    if (this.ingestQueue) {
+      try {
+        await this.ingestQueue.add('ingest', {
+          documentId: created.id,
+          courseId,
+          filePath: storagePath,
+          mimeType: resolvedMime,
+          originalName: file.originalname,
+        });
+      } catch (err) {
+        this.logger.warn(`Failed to enqueue ingest job (Redis down?): ${(err as Error).message}`);
+      }
     }
 
     return created;
@@ -180,6 +186,8 @@ export class DocumentsService implements OnApplicationShutdown {
   }
 
   async onApplicationShutdown() {
-    await this.ingestQueue.close().catch(() => undefined);
+    if (this.ingestQueue) {
+      await this.ingestQueue.close().catch(() => undefined);
+    }
   }
 }

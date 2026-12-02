@@ -40,7 +40,7 @@ import { PromptsService } from '../prompts/prompts.service';
 @Injectable()
 export class EarlyWarningService implements OnApplicationShutdown {
   private readonly logger = new Logger(EarlyWarningService.name);
-  private readonly riskQueue: Queue<RiskScanJobPayload>;
+  private readonly riskQueue: Queue<RiskScanJobPayload> | null;
 
   constructor(
     @Inject(PG_DB) private readonly db: EduMindDb,
@@ -48,13 +48,18 @@ export class EarlyWarningService implements OnApplicationShutdown {
     private readonly prompts: PromptsService,
     config: ConfigService,
   ) {
-    const redisUrl = config.get<string>('REDIS_URL', 'redis://localhost:6379');
-    this.riskQueue = new Queue<RiskScanJobPayload>(QUEUE_NAMES.RISK_SCAN, {
-      connection: { url: redisUrl },
-    });
+    const redisUrl = config.get<string>('REDIS_URL', '').trim();
+    this.riskQueue = redisUrl
+      ? new Queue<RiskScanJobPayload>(QUEUE_NAMES.RISK_SCAN, {
+          connection: { url: redisUrl },
+        })
+      : null;
   }
 
   async enqueueCourseScan(courseId: string, userId: string) {
+    if (!this.riskQueue) {
+      return this.scanCourseNow(courseId, userId);
+    }
     const job = await this.riskQueue.add('scan-course', {
       courseId,
       triggeredByUserId: userId,
@@ -370,6 +375,8 @@ export class EarlyWarningService implements OnApplicationShutdown {
   }
 
   async onApplicationShutdown() {
-    await this.riskQueue.close().catch(() => undefined);
+    if (this.riskQueue) {
+      await this.riskQueue.close().catch(() => undefined);
+    }
   }
 }

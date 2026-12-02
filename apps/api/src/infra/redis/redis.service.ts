@@ -5,10 +5,16 @@ import Redis from 'ioredis';
 @Injectable()
 export class RedisService implements OnApplicationShutdown {
   private readonly logger = new Logger(RedisService.name);
-  public readonly client: Redis;
+  public readonly client: Redis | null;
 
   constructor(config: ConfigService) {
-    const url = config.get<string>('REDIS_URL', 'redis://localhost:6379');
+    const url = config.get<string>('REDIS_URL', '').trim();
+    if (!url) {
+      this.client = null;
+      this.logger.log('REDIS_URL not configured -> running with no-op cache fallback');
+      return;
+    }
+
     this.client = new Redis(url, {
       maxRetriesPerRequest: null,
       lazyConnect: true,
@@ -20,6 +26,7 @@ export class RedisService implements OnApplicationShutdown {
   }
 
   async get(key: string): Promise<string | null> {
+    if (!this.client) return null;
     try {
       return await this.client.get(key);
     } catch {
@@ -28,6 +35,7 @@ export class RedisService implements OnApplicationShutdown {
   }
 
   async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
+    if (!this.client) return;
     try {
       if (ttlSeconds) {
         await this.client.set(key, value, 'EX', ttlSeconds);
@@ -40,6 +48,7 @@ export class RedisService implements OnApplicationShutdown {
   }
 
   async del(key: string): Promise<void> {
+    if (!this.client) return;
     try {
       await this.client.del(key);
     } catch {
@@ -48,6 +57,8 @@ export class RedisService implements OnApplicationShutdown {
   }
 
   async onApplicationShutdown() {
-    await this.client.quit().catch(() => undefined);
+    if (this.client) {
+      await this.client.quit().catch(() => undefined);
+    }
   }
 }

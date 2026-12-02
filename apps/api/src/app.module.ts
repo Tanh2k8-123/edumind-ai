@@ -43,19 +43,20 @@ import { EarlyWarningModule } from './modules/early-warning/early-warning.module
         limit: 120,
       },
     ]),
-    MongooseModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        uri: config.get<string>(
-          'MONGODB_URI',
-          'mongodb://edumind:edumind_dev_pass@localhost:27017/edumind?authSource=admin',
-        ),
-        serverSelectionTimeoutMS: 5000,
-      }),
-    }),
+    ...(process.env.MONGODB_URI?.trim()
+      ? [
+          MongooseModule.forRootAsync({
+            inject: [ConfigService],
+            useFactory: (config: ConfigService) => ({
+              uri: config.get<string>('MONGODB_URI'),
+              serverSelectionTimeoutMS: 5000,
+            }),
+          }),
+        ]
+      : []),
     DatabaseModule,
     RedisModule,
-    TelemetryModule,
+    TelemetryModule.register(),
     LlmModule,
     GuardrailsModule,
     AuthModule,
