@@ -1,13 +1,13 @@
-FROM node:24-alpine AS builder
+FROM node:24-slim AS builder
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@11.10.0 --activate
 
-COPY pnpm-workspace.yaml package.json tsconfig.base.json ./
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/
 COPY packages/db/package.json packages/db/
 COPY apps/api/package.json apps/api/
 
-RUN pnpm install --no-frozen-lockfile
+RUN pnpm install --filter @edumind/api... --no-frozen-lockfile
 
 COPY packages/shared packages/shared
 COPY packages/db packages/db
@@ -17,7 +17,7 @@ RUN pnpm --filter @edumind/shared build \
   && pnpm --filter @edumind/db build \
   && pnpm --filter @edumind/api build
 
-FROM node:24-alpine AS runner
+FROM node:24-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=builder /app/node_modules ./node_modules
