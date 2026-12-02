@@ -1,0 +1,74 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: edumind-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-edumind}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-edumind_dev_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-edumind}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-edumind} -d ${POSTGRES_DB:-edumind}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mongodb:
+    image: mongo:7
+    container_name: edumind-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-edumind}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-edumind_dev_pass}
+      MONGO_INITDB_DATABASE: edumind
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: edumind-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  langfuse:
+    image: langfuse/langfuse:2
+    container_name: edumind-langfuse
+    profiles: ["observability"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3005:3000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-edumind}:${POSTGRES_PASSWORD:-edumind_dev_pass}@postgres:5432/langfuse
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-edumind-langfuse-dev-secret-change-me}
+      SALT: ${LANGFUSE_SALT:-edumind-langfuse-salt-change-me}
+      NEXTAUTH_URL: http://localhost:3005
+      TELEMETRY_ENABLED: "false"
+
+volumes:
+  pg_data:
+  mongo_data:
+  redis_data:

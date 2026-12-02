@@ -1,0 +1,36 @@
+{
+  "name": "edumind-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "EduMind AI - Applied-AI Learning Platform (NestJS, Hybrid RAG pgvector+FTS, Early Warning, OWASP LLM Guardrails, RBAC MCP Server)",
+  "packageManager": "pnpm@11.10.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "pnpm --filter @edumind/shared build && pnpm --filter @edumind/db build && pnpm --filter @edumind/api build && pnpm --filter @edumind/worker build && pnpm --filter @edumind/mcp build && pnpm --filter @edumind/web build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint \"apps/*/src/**/*.ts\" \"packages/*/src/**/*.ts\" \"eval/src/**/*.ts\"",
+    "format": "prettier --write \"**/*.{ts,tsx,json,md,yml,yaml}\"",
+    "test": "pnpm --filter @edumind/shared test && pnpm --filter @edumind/api test && pnpm --filter @edumind/worker test && pnpm --filter @edumind/mcp test",
+    "test:e2e": "pnpm --filter @edumind/api test:e2e",
+    "dev:api": "pnpm --filter @edumind/api start:dev",
+    "dev:worker": "pnpm --filter @edumind/worker dev",
+    "dev:mcp": "pnpm --filter @edumind/mcp dev",
+    "dev:web": "pnpm --filter @edumind/web dev",
+    "db:migrate": "pnpm --filter @edumind/db db:migrate",
+    "db:seed": "pnpm --filter @edumind/db db:seed",
+    "eval:redteam": "pnpm --filter @edumind/eval run:redteam",
+    "eval:rag": "pnpm --filter @edumind/eval run:rag",
+    "infra:up": "docker compose up -d postgres mongodb redis",
+    "infra:up:full": "docker compose --profile observability up -d",
+    "infra:down": "docker compose down"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.21.0",
+    "eslint": "^9.21.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.1"
+  }
+}

@@ -1,0 +1,28 @@
+FROM node:24-alpine AS builder
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@11.10.0 --activate
+
+COPY pnpm-workspace.yaml package.json tsconfig.base.json ./
+COPY packages/shared/package.json packages/shared/
+COPY packages/db/package.json packages/db/
+COPY apps/worker/package.json apps/worker/
+
+RUN pnpm install --no-frozen-lockfile
+
+COPY packages/shared packages/shared
+COPY packages/db packages/db
+COPY apps/worker apps/worker
+
+RUN pnpm --filter @edumind/shared build \
+  && pnpm --filter @edumind/db build \
+  && pnpm --filter @edumind/worker build
+
+FROM node:24-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/packages ./packages
+COPY --from=builder /app/apps/worker ./apps/worker
+RUN mkdir -p /app/storage/uploads
+
+CMD ["node", "apps/worker/dist/index.js"]

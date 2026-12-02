@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "edumind-lms": {
+      "command": "node",
+      "args": ["E:/TuanAnh/Project/edumind-ai/apps/mcp/dist/index.js"],
+      "env": {
+        "EDUMIND_API_URL": "http://localhost:3001/api/v1",
+        "EDUMIND_USER_TOKEN": "<PASTE_USER_JWT_ACCESS_TOKEN_HERE>"
+      }
+    }
+  }
+}

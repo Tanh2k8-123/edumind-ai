@@ -1,0 +1,36 @@
+{
+  "name": "@edumind/worker",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js",
+    "dev": "tsx watch src/index.ts",
+    "test": "jest --config jest.config.cjs"
+  },
+  "dependencies": {
+    "@edumind/db": "workspace:*",
+    "@edumind/shared": "workspace:*",
+    "@google/genai": "^0.14.0",
+    "adm-zip": "^0.5.16",
+    "bullmq": "^5.41.3",
+    "dotenv": "^16.4.7",
+    "drizzle-orm": "^0.39.3",
+    "mammoth": "^1.8.0",
+    "pdf-parse": "^1.1.1",
+    "pg": "^8.13.3",
+    "pino": "^9.6.0"
+  },
+  "devDependencies": {
+    "@types/adm-zip": "^0.5.7",
+    "@types/jest": "^29.5.14",
+    "@types/node": "^22.13.4",
+    "@types/pdf-parse": "^1.1.4",
+    "@types/pg": "^8.11.11",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.2.6",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}

@@ -1,0 +1,46 @@
+name: EduMind AI CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  quality-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Build shared & db packages
+        run: pnpm --filter @edumind/shared build && pnpm --filter @edumind/db build
+
+      - name: Typecheck & Lint
+        run: pnpm typecheck && pnpm lint
+
+      - name: Unit tests (shared, api, worker, mcp)
+        run: pnpm test
+
+      - name: API Integration / E2E tests
+        run: pnpm test:e2e
+
+      - name: OWASP LLM Red-Team & Hybrid RAG Retrieval Eval
+        run: pnpm eval:redteam && pnpm eval:rag
+
+      - name: Build all apps (api, worker, mcp, web)
+        run: pnpm build

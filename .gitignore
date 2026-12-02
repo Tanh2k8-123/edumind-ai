@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.next/
+coverage/
+*.tsbuildinfo
+.env
+.env.local
+.env.*.local
+storage/uploads/*
+!storage/uploads/.gitkeep
+eval/reports/*.json
+*.log
+.DS_Store
+Thumbs.db
+
+docs/study/

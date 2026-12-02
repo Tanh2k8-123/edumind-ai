@@ -1,0 +1,14 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+  - "eval"
+
+allowBuilds:
+  argon2: true
+  esbuild: true
+  "@nestjs/core": true
+  "@swc/core": true
+  sharp: true
+  unrs-resolver: true
+  "@scarf/scarf": false
+  msgpackr-extract: false
