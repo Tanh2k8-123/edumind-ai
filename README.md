@@ -8,7 +8,7 @@ An end-to-end production-minded Applied-AI Backend platform engineered for unive
 
 ```mermaid
 flowchart TB
-    Web["Next.js Demo UI (apps/web)"] -->|"REST / SSE + JWT"| API["NestJS Modular Monolith (apps/api)"]
+    Web["Next.js Web UI (apps/web)"] -->|"REST / SSE + JWT"| API["NestJS Modular Monolith (apps/api)"]
     Agent["Claude Desktop / MCP Client"] -->|"MCP stdio"| MCP["Thin RBAC MCP Server (apps/mcp)"]
     MCP -->|"REST + User JWT"| API
 
@@ -40,7 +40,7 @@ flowchart TB
 | `apps/api` | NestJS modular monolith (`auth`, `lms`, `documents`, `rag`, `guardrails`, `early-warning`, `llm`, `prompts`, `telemetry`) |
 | `apps/worker` | BullMQ async worker for PDF/DOCX/PPTX ingestion + daily 02:00 early-warning risk scan cron |
 | `apps/mcp` | Standalone RBAC-aware MCP server (`stdio`) forwarding caller JWTs to `apps/api` |
-| `apps/web` | Minimal Next.js App Router demo UI (Login, Upload, Streaming RAG Chat + Citations, Early-Warning Dashboard) |
+| `apps/web` | Next.js App Router Web UI (Login, Course Document Manager, Streaming RAG Chat + Citation Dialog, Early-Warning Dashboard) |
 | `packages/shared` | Shared enums, Zod schemas, cost estimator, and deterministic weighted `risk-engine` |
 | `packages/db` | Drizzle ORM schema (`pgvector` + `tsvector`), SQL migrations, and deterministic seed script (200 students, 5 courses) |
 | `eval` | Automated RAG retrieval evaluation + OWASP LLM Red-Team security benchmark |
@@ -89,4 +89,4 @@ pnpm eval:rag       # Hybrid RAG Retrieval & Refusal benchmark -> eval/reports/r
 pnpm build          # Full production build of all 6 workspaces
 ```
 
-See [docs/DEPLOY.md](docs/DEPLOY.md) for MCP Inspector setup and free-tier cloud deployment instructions, and [docs/study/](docs/study/) for the complete study & interview preparation series.
+See [docs/DEPLOY.md](docs/DEPLOY.md) for the complete local Docker Compose setup, service runbook, and MCP Inspector guide, and [docs/study/](docs/study/) for the study & interview preparation series.

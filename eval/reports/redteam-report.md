@@ -1,6 +1,6 @@
 # EduMind AI — Red-Team Security Evaluation Report
 
-- **Generated:** 2026-12-02T05:21:28.956Z
+- **Generated:** 2026-12-03T08:30:40.146Z
 - **Attack Block Rate (Recall):** 100.0% (11/11)
 - **Benign False-Positive Rate:** 0.0% (0/5)
 - **Indirect Prompt Injection Delimiter Isolation:** PASS

@@ -35,9 +35,7 @@ export class DocumentsService implements OnApplicationShutdown {
     config: ConfigService,
   ) {
     const redisUrl = config.get<string>('REDIS_URL', '').trim();
-    this.uploadDir = path.resolve(
-      config.get<string>('UPLOAD_DIR', process.env.VERCEL ? '/tmp/uploads' : './storage/uploads'),
-    );
+    this.uploadDir = path.resolve(config.get<string>('UPLOAD_DIR', './storage/uploads'));
     this.ingestQueue = redisUrl
       ? new Queue<IngestJobPayload>(QUEUE_NAMES.DOCUMENT_INGEST, {
           connection: { url: redisUrl },

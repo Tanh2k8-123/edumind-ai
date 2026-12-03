@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   apiFetch,
   AuthUser,
@@ -10,6 +10,8 @@ import {
   RiskAlertItem,
   streamRagChat,
 } from '../lib/api';
+import { CitationDialog } from '../components/CitationDialog';
+import { ThemeToggle } from '../components/ThemeToggle';
 
 interface ChatTurn {
   role: 'user' | 'assistant';
@@ -19,21 +21,69 @@ interface ChatTurn {
   promptVersion?: number;
 }
 
+type TabKey = 'rag' | 'docs' | 'alerts';
+
+const STARTER_PROMPTS = [
+  'Công thức Reciprocal Rank Fusion (RRF) hoạt động như thế nào?',
+  'Cơ chế bảo vệ OWASP BOLA và RBAC trong hệ thống là gì?',
+  'Tóm tắt các điểm chính trong tài liệu môn học này.',
+];
+
+const SEED_ACCOUNTS = [
+  { label: 'Giảng viên AI', email: 'lecturer.ai@cmc.edu.vn', role: 'LECTURER' },
+  { label: 'Sinh viên 001', email: 'sv001@cmc.edu.vn', role: 'STUDENT' },
+  { label: 'Quản trị viên', email: 'admin@cmc.edu.vn', role: 'ADMIN' },
+] as const;
+
+function StatusBadge({ status, label }: { status: string; label?: string }) {
+  const display = label ?? status;
+  if (status === 'READY' || status === 'RESOLVED' || status === 'LOW') {
+    return (
+      <span className="badge badge-ready">
+        <span aria-hidden="true">✓</span> {display}
+      </span>
+    );
+  }
+  if (status === 'FAILED' || status === 'HIGH') {
+    return (
+      <span className="badge badge-high">
+        <span aria-hidden="true">!</span> {display}
+      </span>
+    );
+  }
+  if (status === 'MEDIUM' || status === 'PENDING' || status === 'PROCESSING') {
+    return (
+      <span className="badge badge-medium">
+        <span aria-hidden="true">◐</span> {display}
+      </span>
+    );
+  }
+  return (
+    <span className="badge badge-neutral">
+      <span aria-hidden="true">•</span> {display}
+    </span>
+  );
+}
+
 export default function HomePage() {
+  const uid = useId();
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
 
   // Login form state
   const [email, setEmail] = useState('lecturer.ai@cmc.edu.vn');
   const [password, setPassword] = useState('EduMind@2026');
-  const [emailInvalid, setEmailInvalid] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
+  const loginFormRef = useRef<HTMLFormElement | null>(null);
 
-  // App state
+  // Workspace state
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
-  const [activeTab, setActiveTab] = useState<'rag' | 'docs' | 'alerts'>('rag');
+  const [activeTab, setActiveTab] = useState<TabKey>('rag');
+  const tabRefs = useRef<Partial<Record<TabKey, HTMLButtonElement | null>>>({});
 
   // Documents
   const [docs, setDocs] = useState<DocumentItem[]>([]);
@@ -46,10 +96,113 @@ export default function HomePage() {
   const [streaming, setStreaming] = useState(false);
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [selectedCitation, setSelectedCitation] = useState<CitationItem | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   // Early Warning
   const [alerts, setAlerts] = useState<RiskAlertItem[]>([]);
   const [scanning, setScanning] = useState(false);
+
+  // Post-interaction ARIA synchronization bridge for :user-invalid (modern-web-guidance: required-field-feedback)
+  useEffect(() => {
+    const form = loginFormRef.current;
+    if (!form) return;
+
+    const supportsUserInvalid =
+      typeof window !== 'undefined' && Boolean(window.CSS?.supports?.('selector(:user-invalid)'));
+    const dirtyState = new WeakMap<Element, { interacted: boolean; blurred: boolean }>();
+    const flagged = new WeakSet<Element>();
+    const announced = new WeakSet<Element>();
+    let announceTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const linkError = (el: HTMLInputElement, shown: boolean) => {
+      const errorId = el.dataset.error;
+      if (!errorId) return;
+      const ids = (el.getAttribute('aria-describedby') || '')
+        .split(/\s+/)
+        .filter((id) => id && id !== errorId);
+      if (shown) ids.push(errorId);
+      if (ids.length) el.setAttribute('aria-describedby', ids.join(' '));
+      else el.removeAttribute('aria-describedby');
+    };
+
+    const announceFieldError = (el: HTMLInputElement) => {
+      const errorId = el.dataset.error;
+      if (!errorId) return;
+      const errorNode = document.getElementById(errorId);
+      if (!errorNode) return;
+      const labelText = el.labels?.[0]?.textContent?.replace('*', '').trim() ?? '';
+      const msg = `${labelText ? `${labelText}: ` : ''}${errorNode.textContent?.trim() ?? ''}`;
+      if (announceTimer) clearTimeout(announceTimer);
+      setLiveAnnouncement('');
+      announceTimer = setTimeout(() => setLiveAnnouncement(msg), 500);
+    };
+
+    const syncAria = (target: EventTarget | null, shouldAnnounce = false) => {
+      if (!(target instanceof HTMLInputElement)) return;
+      let invalid = false;
+      if (supportsUserInvalid) {
+        invalid = target.matches(':user-invalid');
+      } else {
+        const st = dirtyState.get(target);
+        invalid = Boolean(st?.interacted && st?.blurred && !target.validity.valid);
+        target.classList.toggle('user-invalid-fallback', invalid);
+        target.classList.toggle('user-valid-fallback', Boolean(st?.blurred && target.validity.valid));
+      }
+
+      if (invalid) {
+        if (shouldAnnounce && !announced.has(target)) {
+          announceFieldError(target);
+          announced.add(target);
+        }
+        target.setAttribute('aria-invalid', 'true');
+        linkError(target, true);
+        flagged.add(target);
+      } else if (flagged.has(target) || target.getAttribute('aria-invalid') !== 'true') {
+        target.setAttribute('aria-invalid', 'false');
+        linkError(target, false);
+        flagged.delete(target);
+        announced.delete(target);
+      }
+    };
+
+    // Start every input at aria-invalid="false" so required fields aren't flagged on load
+    form.querySelectorAll<HTMLInputElement>('input').forEach((input) => syncAria(input));
+
+    const onBlur = (e: Event) => {
+      if (!supportsUserInvalid && e.target instanceof HTMLInputElement) {
+        const st = dirtyState.get(e.target) ?? { interacted: false, blurred: false };
+        st.blurred = true;
+        dirtyState.set(e.target, st);
+      }
+      syncAria(e.target, true);
+    };
+    const onInput = (e: Event) => {
+      if (!supportsUserInvalid && e.target instanceof HTMLInputElement) {
+        const st = dirtyState.get(e.target) ?? { interacted: false, blurred: false };
+        st.interacted = true;
+        dirtyState.set(e.target, st);
+      }
+      syncAria(e.target, false);
+    };
+    const onInvalid = (e: Event) => {
+      if (e.target instanceof HTMLInputElement) {
+        dirtyState.set(e.target, { interacted: true, blurred: true });
+        announced.add(e.target);
+        syncAria(e.target, false);
+      }
+    };
+
+    form.addEventListener('blur', onBlur, true);
+    form.addEventListener('input', onInput);
+    form.addEventListener('invalid', onInvalid, true);
+
+    return () => {
+      if (announceTimer) clearTimeout(announceTimer);
+      form.removeEventListener('blur', onBlur, true);
+      form.removeEventListener('input', onInput);
+      form.removeEventListener('invalid', onInvalid, true);
+    };
+  }, [token]);
 
   useEffect(() => {
     if (!token) return;
@@ -65,6 +218,10 @@ export default function HomePage() {
     if (!token || !selectedCourseId) return;
     refreshCourseData(selectedCourseId, token, user?.role);
   }, [token, selectedCourseId, user?.role]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [chatLog]);
 
   async function refreshCourseData(courseId: string, jwt: string, role?: string) {
     try {
@@ -99,6 +256,7 @@ export default function HomePage() {
       });
       setToken(res.accessToken);
       setUser(res.user);
+      setActiveTab('rag');
     } catch (err) {
       setAuthError((err as Error).message);
     } finally {
@@ -138,11 +296,10 @@ export default function HomePage() {
     }
   }
 
-  async function handleSendQuestion(e: React.FormEvent) {
-    e.preventDefault();
-    if (!question.trim() || !token || !selectedCourseId || streaming) return;
+  async function submitQuestion(rawText: string) {
+    const q = rawText.trim();
+    if (!q || !token || !selectedCourseId || streaming) return;
 
-    const q = question.trim();
     setQuestion('');
     setStreaming(true);
     setChatLog((prev) => [...prev, { role: 'user', content: q }, { role: 'assistant', content: '' }]);
@@ -187,12 +344,17 @@ export default function HomePage() {
       setChatLog((prev) => {
         const copy = [...prev];
         const last = copy[copy.length - 1];
-        if (last?.role === 'assistant') last.content = `Lỗi: ${(err as Error).message}`;
+        if (last?.role === 'assistant') last.content = `Lỗi kết nối: ${(err as Error).message}`;
         return copy;
       });
     } finally {
       setStreaming(false);
     }
+  }
+
+  function handleSendQuestion(e: React.FormEvent) {
+    e.preventDefault();
+    void submitQuestion(question);
   }
 
   async function handleScanRisks() {
@@ -222,154 +384,248 @@ export default function HomePage() {
     await refreshCourseData(selectedCourseId, token, user?.role);
   }
 
+  const selectTab = (key: TabKey) => {
+    setActiveTab(key);
+    tabRefs.current[key]?.scrollIntoView({
+      block: 'nearest',
+      inline: 'nearest',
+    });
+  };
+
+  /* ========================================================================
+     LOGIN VIEW
+     ======================================================================== */
   if (!token || !user) {
+    const emailId = `${uid}-email`;
+    const emailHintId = `${uid}-email-hint`;
+    const emailErrorId = `${uid}-email-error`;
+    const passId = `${uid}-password`;
+    const passHintId = `${uid}-password-hint`;
+    const passErrorId = `${uid}-password-error`;
+
     return (
-      <main className="container" style={{ maxWidth: 480, marginTop: '3rem' }}>
-        <div className="card">
-          <h1 style={{ marginTop: 0, fontSize: '1.5rem' }}>EduMind AI — CMC Uni</h1>
-          <p style={{ color: 'var(--muted)', marginTop: 0 }}>
-            Đăng nhập để sử dụng Trợ lý học tập Hybrid RAG & Cảnh báo sớm sinh viên.
+      <main className="auth-shell">
+        <div aria-live="polite" className="visually-hidden">
+          {liveAnnouncement}
+        </div>
+
+        <section className="auth-card" aria-labelledby="login-heading">
+          <div className="auth-top">
+            <div className="brand-lockup">
+              <div className="brand-mark" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                  <path d="M12 3 2 8.5 12 14l10-5.5L12 3z" />
+                  <path d="M6 11v5.5c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V11" />
+                </svg>
+              </div>
+              <div>
+                <h1 id="login-heading" className="brand-title">
+                  EduMind AI
+                </h1>
+                <p className="brand-subtitle">Trợ lý Hybrid RAG &amp; Cảnh báo sớm sinh viên</p>
+              </div>
+            </div>
+            <ThemeToggle />
+          </div>
+
+          <p className="form-legend">
+            Các trường có dấu <span aria-hidden="true" className="req-star">*</span> là bắt buộc.
           </p>
 
-          <form onSubmit={handleLogin}>
+          <form ref={loginFormRef} onSubmit={handleLogin}>
             <div className="field">
-              <label htmlFor="email">Email CMC Uni</label>
-              <span id="email-hint" className="hint">
+              <label htmlFor={emailId}>
+                Email CMC Uni <span aria-hidden="true" className="req-star">*</span>
+              </label>
+              <span id={emailHintId} className="hint">
                 Định dạng: ten@cmc.edu.vn
               </span>
               <input
-                id="email"
+                id={emailId}
                 type="email"
                 required
                 autoComplete="email"
                 value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  if (emailInvalid && e.currentTarget.validity.valid) setEmailInvalid(false);
-                }}
-                onBlur={(e) => setEmailInvalid(!e.currentTarget.validity.valid)}
-                aria-invalid={emailInvalid ? 'true' : 'false'}
-                aria-describedby={emailInvalid ? 'email-hint email-error' : 'email-hint'}
+                onChange={(e) => setEmail(e.target.value)}
+                aria-describedby={emailHintId}
+                data-error={emailErrorId}
               />
-              <div id="email-error" className="error-msg">
+              <div id={emailErrorId} className="error-msg">
                 <span role="img" aria-label="Lỗi">
-                  ❌
-                </span>{' '}
-                Vui lòng nhập email hợp lệ dạng you@cmc.edu.vn.
+                  ⚠
+                </span>
+                <span>Vui lòng nhập email hợp lệ dạng you@cmc.edu.vn.</span>
               </div>
             </div>
 
             <div className="field">
-              <label htmlFor="password">Mật khẩu</label>
-              <span id="password-hint" className="hint">
-                Tối thiểu 8 ký tự (mật khẩu mặc định sau seed: EduMind@2026)
+              <label htmlFor={passId}>
+                Mật khẩu <span aria-hidden="true" className="req-star">*</span>
+              </label>
+              <span id={passHintId} className="hint">
+                Tối thiểu 8 ký tự (mật khẩu seed local: EduMind@2026)
               </span>
-              <input
-                id="password"
-                type="password"
-                required
-                minLength={8}
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                aria-describedby="password-hint"
-              />
-              <div id="password-error" className="error-msg">
+              <div className="input-row">
+                <input
+                  id={passId}
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={8}
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  aria-describedby={passHintId}
+                  data-error={passErrorId}
+                />
+                <button
+                  type="button"
+                  className="toggle-pass-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                >
+                  {showPassword ? 'Ẩn' : 'Hiện'}
+                </button>
+              </div>
+              <div id={passErrorId} className="error-msg">
                 <span role="img" aria-label="Lỗi">
-                  ❌
-                </span>{' '}
-                Mật khẩu phải có ít nhất 8 ký tự.
+                  ⚠
+                </span>
+                <span>Mật khẩu phải có ít nhất 8 ký tự.</span>
               </div>
             </div>
 
             {authError && (
-              <p role="alert" style={{ color: 'var(--danger)', fontSize: '0.9rem' }}>
-                {authError}
-              </p>
+              <div role="alert" className="alert-banner alert-banner-danger">
+                <span aria-hidden="true">⚠</span>
+                <span>{authError}</span>
+              </div>
             )}
 
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <button className="btn" type="submit" disabled={authLoading}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+              <button className="btn btn-full" type="submit" disabled={authLoading}>
                 {authLoading ? 'Đang đăng nhập...' : 'Đăng nhập'}
               </button>
-              <button className="btn btn-secondary" type="button" onClick={handleGoogleOAuth}>
+              <button
+                className="btn btn-secondary btn-full"
+                type="button"
+                onClick={handleGoogleOAuth}
+              >
                 Đăng nhập Google (OAuth 2.0 PKCE)
               </button>
             </div>
           </form>
 
-          <hr style={{ margin: '1.25rem 0', border: 0, borderTop: '1px solid var(--border)' }} />
-          <div style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>
-            <strong>Chọn nhanh tài khoản đã seed:</strong>
-            <div style={{ display: 'flex', gap: '0.4rem', marginTop: '0.4rem', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setEmail('lecturer.ai@cmc.edu.vn')}
-              >
-                Giảng viên AI
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setEmail('sv001@cmc.edu.vn')}
-              >
-                Sinh viên 001
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setEmail('admin@cmc.edu.vn')}
-              >
-                Quản trị viên
-              </button>
+          <div className="auth-divider">Tài khoản seed local</div>
+
+          <div className="seed-box">
+            <p className="seed-box-title">Chọn nhanh tài khoản đã khởi tạo bằng pnpm db:seed:</p>
+            <div className="seed-grid">
+              {SEED_ACCOUNTS.map((acc) => (
+                <button
+                  key={acc.email}
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setEmail(acc.email);
+                    setPassword('EduMind@2026');
+                  }}
+                >
+                  {acc.label}
+                </button>
+              ))}
             </div>
           </div>
-        </div>
+        </section>
       </main>
     );
   }
 
+  /* ========================================================================
+     MAIN WORKSPACE VIEW
+     ======================================================================== */
   const isStaff = user.role === 'LECTURER' || user.role === 'ADMIN';
+  const activeCourse = courses.find((c) => c.id === selectedCourseId);
+  const readyDocCount = docs.filter((d) => d.status === 'READY').length;
+  const highRiskCount = alerts.filter((a) => a.riskLevel === 'HIGH').length;
+
+  const visibleTabs: Array<{ key: TabKey; label: string; count?: number }> = [
+    { key: 'rag', label: 'Trợ lý học tập RAG' },
+    { key: 'docs', label: 'Tài liệu môn học', count: docs.length },
+    ...(isStaff ? [{ key: 'alerts' as TabKey, label: 'Cảnh báo sớm sinh viên', count: alerts.length }] : []),
+  ];
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const idx = visibleTabs.findIndex((t) => t.key === activeTab);
+    if (idx < 0) return;
+    let nextIdx = idx;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % visibleTabs.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + visibleTabs.length) % visibleTabs.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = visibleTabs.length - 1;
+    else return;
+
+    e.preventDefault();
+    const nextKey = visibleTabs[nextIdx].key;
+    selectTab(nextKey);
+    tabRefs.current[nextKey]?.focus();
+  };
+
+  const tablistAttrs: Record<string, unknown> = { focusgroup: 'tablist nomemory' };
 
   return (
-    <main className="container">
-      <header className="header-bar">
-        <div>
-          <strong style={{ fontSize: '1.15rem' }}>EduMind AI</strong>{' '}
-          <span className="badge badge-neutral">{user.role}</span>
-          <div style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
-            {user.fullName} ({user.email})
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="topbar-brand">
+          <div className="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <path d="M12 3 2 8.5 12 14l10-5.5L12 3z" />
+              <path d="M6 11v5.5c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V11" />
+            </svg>
+          </div>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: '1.08rem', letterSpacing: '-0.01em' }}>EduMind AI</strong>
+              <span className="badge badge-primary">{user.role}</span>
+            </div>
+            <div className="user-meta">
+              <span>{user.fullName}</span>
+              <span aria-hidden="true">·</span>
+              <span>{user.email}</span>
+            </div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-          <label htmlFor="course-select" style={{ fontSize: '0.85rem', fontWeight: 600 }}>
-            Môn học:
-          </label>
-          <select
-            id="course-select"
-            value={selectedCourseId}
-            onChange={(e) => setSelectedCourseId(e.target.value)}
-            style={{
-              padding: '0.45rem 0.65rem',
-              borderRadius: 8,
-              border: '1px solid var(--border)',
-            }}
-          >
-            {courses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.code} — {c.title}
-              </option>
-            ))}
-          </select>
+        <div className="topbar-controls">
+          <div className="course-picker">
+            <label htmlFor="course-select">Môn học</label>
+            <select
+              id="course-select"
+              className="select-control"
+              value={selectedCourseId}
+              onChange={(e) => {
+                setSelectedCourseId(e.target.value);
+                setSessionId(undefined);
+                setChatLog([]);
+              }}
+            >
+              {courses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.code} — {c.title}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <ThemeToggle />
 
           <button
+            type="button"
             className="btn btn-secondary btn-sm"
             onClick={() => {
               setToken(null);
               setUser(null);
               setChatLog([]);
+              setSelectedCitation(null);
             }}
           >
             Đăng xuất
@@ -377,316 +633,395 @@ export default function HomePage() {
         </div>
       </header>
 
-      <nav className="tabs" aria-label="Chức năng chính">
-        <button
-          className={`tab-btn ${activeTab === 'rag' ? 'active' : ''}`}
-          onClick={() => setActiveTab('rag')}
-        >
-          Trợ lý học tập RAG
-        </button>
-        <button
-          className={`tab-btn ${activeTab === 'docs' ? 'active' : ''}`}
-          onClick={() => setActiveTab('docs')}
-        >
-          Tài liệu môn học ({docs.length})
-        </button>
-        {isStaff && (
-          <button
-            className={`tab-btn ${activeTab === 'alerts' ? 'active' : ''}`}
-            onClick={() => setActiveTab('alerts')}
-          >
-            Cảnh báo sớm sinh viên ({alerts.length})
-          </button>
-        )}
-      </nav>
-
-      {activeTab === 'rag' && (
-        <section className="card">
-          <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>
-            Hỏi đáp tài liệu môn học (Hybrid Search + Citations + OWASP Guardrails)
-          </h2>
-
-          <div className="chat-log" aria-live="polite">
-            {chatLog.length === 0 && (
-              <p style={{ color: 'var(--muted)', margin: 0 }}>
-                Hãy đặt câu hỏi về bài giảng môn học. Câu trả lời sẽ stream theo thời gian thực và
-                đính kèm nguồn trích dẫn <code>[tài liệu, trang]</code>.
-              </p>
+      {activeCourse && (
+        <section className="course-strip" aria-label="Thông tin môn học hiện tại">
+          <div>
+            <h1 className="course-strip-title">
+              <span>{activeCourse.code}</span>
+              <span aria-hidden="true">—</span>
+              <span>{activeCourse.title}</span>
+              <span className="badge badge-neutral">{activeCourse.semester}</span>
+            </h1>
+            {activeCourse.description && (
+              <p className="course-strip-desc">{activeCourse.description}</p>
             )}
-            {chatLog.map((turn, idx) => (
-              <div
-                key={idx}
-                className={`msg ${turn.role === 'user' ? 'msg-user' : 'msg-assistant'}`}
-              >
-                <div>{turn.content || (streaming ? 'Đang tạo câu trả lời...' : '')}</div>
-                {turn.citations && turn.citations.length > 0 && (
-                  <div style={{ marginTop: '0.5rem' }}>
-                    {turn.citations.map((cit, cIdx) => (
-                      <button
-                        key={cIdx}
-                        type="button"
-                        className="citation-chip"
-                        onClick={() => setSelectedCitation(cit)}
-                      >
-                        📄 {cit.fileName} (Trang {cit.pageNumber ?? 1})
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {turn.guardrailFlags && turn.guardrailFlags.length > 0 && (
-                  <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: 'var(--warn)' }}>
-                    Guardrails: {turn.guardrailFlags.join(', ')}
-                  </div>
-                )}
-              </div>
-            ))}
           </div>
+          <div className="stat-row">
+            <span className="stat-pill">
+              Tài liệu sẵn sàng: <strong>{readyDocCount}/{docs.length}</strong>
+            </span>
+            {isStaff && (
+              <span className="stat-pill">
+                Cảnh báo rủi ro cao: <strong>{highRiskCount}</strong>
+              </span>
+            )}
+          </div>
+        </section>
+      )}
 
-          {selectedCitation && (
-            <div
-              className="card"
-              style={{ marginBottom: '0.85rem', background: '#f8fafc', borderColor: '#bfdbfe' }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong>
-                  Nguồn trích dẫn: {selectedCitation.fileName} — Trang{' '}
-                  {selectedCitation.pageNumber ?? 1}
-                </strong>
+      <div className="tabs-container">
+        <div
+          role="tablist"
+          aria-label="Chức năng chính"
+          className="tablist"
+          onKeyDown={handleTabKeyDown}
+          {...tablistAttrs}
+        >
+          {visibleTabs.map((tab) => {
+            const isSelected = activeTab === tab.key;
+            const tabExtra: Record<string, unknown> = isSelected ? { focusgroupstart: '' } : {};
+            return (
+              <button
+                key={tab.key}
+                ref={(el) => {
+                  tabRefs.current[tab.key] = el;
+                }}
+                type="button"
+                role="tab"
+                id={`tab-${tab.key}`}
+                aria-selected={isSelected}
+                tabIndex={isSelected ? 0 : -1}
+                className="tab-item"
+                onClick={() => selectTab(tab.key)}
+                {...tabExtra}
+              >
+                <span>{tab.label}</span>
+                {typeof tab.count === 'number' && <span className="tab-count">{tab.count}</span>}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Panel 1: RAG Study Assistant */}
+        <div
+          role="tabpanel"
+          aria-labelledby="tab-rag"
+          className="tab-panel"
+          hidden={activeTab !== 'rag'}
+        >
+          <section className="panel-surface">
+            <div className="panel-header">
+              <div>
+                <h2 className="panel-heading">Hỏi đáp tài liệu môn học (Hybrid RAG)</h2>
+                <p className="panel-subtext">
+                  Tìm kiếm kết hợp pgvector + Full-Text Search (RRF), trả lời streaming kèm trích dẫn trang và OWASP Guardrails.
+                </p>
+              </div>
+              {chatLog.length > 0 && (
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => setSelectedCitation(null)}
+                  onClick={() => {
+                    setChatLog([]);
+                    setSessionId(undefined);
+                  }}
                 >
-                  Đóng
+                  Cuộc trò chuyện mới
                 </button>
-              </div>
-              <p style={{ marginBottom: 0, fontSize: '0.9rem' }}>{selectedCitation.excerpt}</p>
-            </div>
-          )}
-
-          <form onSubmit={handleSendQuestion} style={{ display: 'flex', gap: '0.5rem' }}>
-            <input
-              type="text"
-              placeholder="Ví dụ: Công thức Reciprocal Rank Fusion (RRF) hoạt động thế nào?"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              maxLength={2000}
-              style={{
-                flex: 1,
-                padding: '0.65rem 0.8rem',
-                borderRadius: 8,
-                border: '1px solid var(--border)',
-              }}
-            />
-            <button className="btn" type="submit" disabled={streaming}>
-              {streaming ? 'Đang gửi...' : 'Gửi câu hỏi'}
-            </button>
-          </form>
-        </section>
-      )}
-
-      {activeTab === 'docs' && (
-        <section className="card">
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '0.5rem',
-              marginBottom: '1rem',
-            }}
-          >
-            <h2 style={{ margin: 0, fontSize: '1.1rem' }}>
-              Kho tài liệu môn học (PDF / DOCX / PPTX / MD)
-            </h2>
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => refreshCourseData(selectedCourseId, token, user.role)}
-              >
-                Làm mới trạng thái
-              </button>
-              {isStaff && (
-                <label className="btn btn-sm" style={{ cursor: 'pointer' }}>
-                  {uploading ? 'Đang tải...' : '+ Tải tài liệu lên'}
-                  <input
-                    type="file"
-                    accept=".pdf,.docx,.pptx,.md,.txt"
-                    onChange={handleUpload}
-                    style={{ display: 'none' }}
-                    disabled={uploading}
-                  />
-                </label>
               )}
             </div>
-          </div>
 
-          {docStatusMsg && (
-            <p style={{ fontSize: '0.9rem', color: 'var(--primary)' }}>{docStatusMsg}</p>
-          )}
+            <div className="chat-log" aria-live="polite">
+              {chatLog.length === 0 ? (
+                <div className="chat-empty">
+                  <h3>Đặt câu hỏi về giáo trình môn học</h3>
+                  <p>
+                    Hệ thống chỉ trả lời dựa trên tài liệu của môn học bạn được phân quyền và đính kèm
+                    nguồn trích dẫn cụ thể.
+                  </p>
+                  <div className="prompt-chips">
+                    {STARTER_PROMPTS.map((sample) => (
+                      <button
+                        key={sample}
+                        type="button"
+                        className="prompt-chip"
+                        onClick={() => void submitQuestion(sample)}
+                        disabled={streaming}
+                      >
+                        {sample}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                chatLog.map((turn, idx) => (
+                  <div
+                    key={idx}
+                    className={`msg ${turn.role === 'user' ? 'msg-user' : 'msg-assistant'}`}
+                  >
+                    <div>{turn.content || (streaming ? 'Đang tổng hợp câu trả lời...' : '')}</div>
 
-          <div
-            tabIndex={0}
-            role="region"
-            aria-labelledby="docs-table-caption"
-            className="table-wrapper"
-          >
-            <table className="data-table">
-              <caption id="docs-table-caption">Danh sách tài liệu đã tải lên môn học</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Tên tài liệu</th>
-                  <th scope="col">Trạng thái</th>
-                  <th scope="col">Số trang</th>
-                  <th scope="col">Số chunk</th>
-                </tr>
-              </thead>
-              <tbody>
-                {docs.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} style={{ color: 'var(--muted)' }}>
-                      Chưa có tài liệu nào trong môn học này.
-                    </td>
-                  </tr>
-                ) : (
-                  docs.map((doc) => (
-                    <tr key={doc.id}>
-                      <th scope="row">{doc.originalName}</th>
-                      <td data-label="Trạng thái">
-                        <span
-                          className={`badge ${doc.status === 'READY' ? 'badge-ready' : doc.status === 'FAILED' ? 'badge-high' : 'badge-medium'}`}
-                        >
-                          {doc.status}
-                        </span>
-                      </td>
-                      <td data-label="Số trang">{doc.pageCount ?? '-'}</td>
-                      <td data-label="Số chunk">{doc.chunkCount}</td>
-                    </tr>
-                  ))
+                    {turn.citations && turn.citations.length > 0 && (
+                      <div className="msg-meta">
+                        {turn.citations.map((cit, cIdx) => (
+                          <button
+                            key={cIdx}
+                            type="button"
+                            className="citation-chip"
+                            onClick={() => setSelectedCitation(cit)}
+                          >
+                            <span aria-hidden="true">📄</span>
+                            <span>
+                              {cit.fileName} (Tr. {cit.pageNumber ?? 1})
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {turn.guardrailFlags && turn.guardrailFlags.length > 0 && (
+                      <div className="guardrail-note">
+                        <span aria-hidden="true">🛡</span>
+                        <span>Guardrails: {turn.guardrailFlags.join(', ')}</span>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+              <div ref={chatEndRef} />
+            </div>
+
+            <form className="composer-form" onSubmit={handleSendQuestion}>
+              <label htmlFor="rag-question-input" className="visually-hidden">
+                Nhập câu hỏi về tài liệu môn học
+              </label>
+              <textarea
+                id="rag-question-input"
+                className="composer-input"
+                rows={1}
+                placeholder="Đặt câu hỏi về bài giảng (Enter để gửi, Shift+Enter để xuống dòng)..."
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void submitQuestion(question);
+                  }
+                }}
+                maxLength={2000}
+              />
+              <button className="btn" type="submit" disabled={streaming || !question.trim()}>
+                {streaming ? 'Đang gửi...' : 'Gửi'}
+              </button>
+            </form>
+          </section>
+        </div>
+
+        {/* Panel 2: Course Documents */}
+        <div
+          role="tabpanel"
+          aria-labelledby="tab-docs"
+          className="tab-panel"
+          hidden={activeTab !== 'docs'}
+        >
+          <section className="panel-surface">
+            <div className="panel-header">
+              <div>
+                <h2 className="panel-heading">Kho tài liệu môn học</h2>
+                <p className="panel-subtext">
+                  Hỗ trợ PDF, DOCX, PPTX, Markdown và TXT — xử lý bất đồng bộ qua BullMQ Worker.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => refreshCourseData(selectedCourseId, token, user.role)}
+                >
+                  Làm mới
+                </button>
+                {isStaff && (
+                  <label className="btn btn-sm" style={{ cursor: 'pointer' }}>
+                    <span>{uploading ? 'Đang tải lên...' : '+ Tải tài liệu lên'}</span>
+                    <input
+                      type="file"
+                      accept=".pdf,.docx,.pptx,.md,.txt"
+                      onChange={handleUpload}
+                      className="visually-hidden"
+                      disabled={uploading}
+                    />
+                  </label>
                 )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+              </div>
+            </div>
 
-      {activeTab === 'alerts' && isStaff && (
-        <section className="card">
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '0.5rem',
-              marginBottom: '1rem',
-            }}
-          >
-            <h2 style={{ margin: 0, fontSize: '1.1rem' }}>
-              Dashboard Cảnh báo sớm sinh viên (Rule Engine + Structured LLM)
-            </h2>
-            <button className="btn btn-sm" onClick={handleScanRisks} disabled={scanning}>
-              {scanning ? 'Đang quét & gọi LLM...' : 'Chạy quét rủi ro ngay'}
-            </button>
-          </div>
+            {docStatusMsg && (
+              <div role="status" className="alert-banner alert-banner-info">
+                <span aria-hidden="true">ℹ</span>
+                <span>{docStatusMsg}</span>
+              </div>
+            )}
 
-          <div
-            tabIndex={0}
-            role="region"
-            aria-labelledby="alerts-table-caption"
-            className="table-wrapper"
-          >
-            <table className="data-table">
-              <caption id="alerts-table-caption">
-                Danh sách sinh viên có dấu hiệu rủi ro học tập cần can thiệp
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">Sinh viên</th>
-                  <th scope="col">Điểm rủi ro</th>
-                  <th scope="col">Yếu tố Rule Engine</th>
-                  <th scope="col">Giải thích & Gợi ý AI</th>
-                  <th scope="col">Trạng thái / Duyệt</th>
-                </tr>
-              </thead>
-              <tbody>
-                {alerts.length === 0 ? (
+            <div
+              tabIndex={0}
+              role="region"
+              aria-labelledby="docs-table-caption"
+              className="table-wrapper"
+            >
+              <table className="data-table docs-table">
+                <caption id="docs-table-caption">Danh sách tài liệu đã tải lên môn học</caption>
+                <thead>
                   <tr>
-                    <td colSpan={5} style={{ color: 'var(--muted)' }}>
-                      Chưa có cảnh báo nào. Bấm &quot;Chạy quét rủi ro ngay&quot; để phân tích lớp
-                      học.
-                    </td>
+                    <th scope="col">Tên tài liệu</th>
+                    <th scope="col">Trạng thái</th>
+                    <th scope="col">Số trang</th>
+                    <th scope="col">Số chunk</th>
                   </tr>
-                ) : (
-                  alerts.map((al) => (
-                    <tr key={al.id}>
-                      <th scope="row">
-                        <div>{al.studentName}</div>
-                        <div style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
-                          {al.studentCode ?? al.studentId.slice(0, 8)}
-                        </div>
-                      </th>
-                      <td data-label="Điểm rủi ro">
-                        <span
-                          className={`badge ${al.riskLevel === 'HIGH' ? 'badge-high' : 'badge-medium'}`}
-                        >
-                          {al.riskLevel} ({al.riskScore}/100)
-                        </span>
+                </thead>
+                <tbody>
+                  {docs.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} style={{ color: 'var(--muted)' }}>
+                        Chưa có tài liệu nào trong môn học này.
                       </td>
-                      <td data-label="Yếu tố Rule Engine">
-                        <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.82rem' }}>
-                          {al.factors.map((f) => (
-                            <li key={f.code}>
-                              {f.label} (+{f.contribution})
-                            </li>
-                          ))}
-                        </ul>
-                      </td>
-                      <td data-label="Giải thích & Gợi ý AI" style={{ fontSize: '0.84rem' }}>
-                        {al.aiExplanation ? (
-                          <>
-                            <p style={{ margin: '0 0 0.35rem 0' }}>{al.aiExplanation.summary}</p>
-                            <ul style={{ margin: 0, paddingLeft: '1.1rem', color: 'var(--muted)' }}>
-                              {al.aiExplanation.suggestedActions.map((act, idx) => (
-                                <li key={idx}>{act}</li>
+                    </tr>
+                  ) : (
+                    docs.map((doc) => (
+                      <tr key={doc.id}>
+                        <th scope="row">{doc.originalName}</th>
+                        <td>
+                          <StatusBadge status={doc.status} />
+                        </td>
+                        <td>{doc.pageCount ?? '—'}</td>
+                        <td>{doc.chunkCount}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        {/* Panel 3: Early Warning Alerts (Staff Only) */}
+        {isStaff && (
+          <div
+            role="tabpanel"
+            aria-labelledby="tab-alerts"
+            className="tab-panel"
+            hidden={activeTab !== 'alerts'}
+          >
+            <section className="panel-surface">
+              <div className="panel-header">
+                <div>
+                  <h2 className="panel-heading">Cảnh báo sớm sinh viên</h2>
+                  <p className="panel-subtext">
+                    Chấm điểm rủi ro định lượng (Rule Engine) kết hợp gợi ý can thiệp có cấu trúc từ LLM.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={handleScanRisks}
+                  disabled={scanning}
+                >
+                  {scanning ? 'Đang quét & phân tích...' : 'Chạy quét rủi ro ngay'}
+                </button>
+              </div>
+
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby="alerts-table-caption"
+                className="table-wrapper"
+              >
+                <table className="data-table alerts-table">
+                  <caption id="alerts-table-caption">
+                    Danh sách sinh viên có dấu hiệu rủi ro học tập cần can thiệp
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Sinh viên</th>
+                      <th scope="col">Mức rủi ro</th>
+                      <th scope="col">Yếu tố Rule Engine</th>
+                      <th scope="col">Giải thích &amp; Gợi ý AI</th>
+                      <th scope="col">Trạng thái / Duyệt</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {alerts.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} style={{ color: 'var(--muted)' }}>
+                          Chưa có cảnh báo nào. Bấm &quot;Chạy quét rủi ro ngay&quot; để phân tích lớp học.
+                        </td>
+                      </tr>
+                    ) : (
+                      alerts.map((al) => (
+                        <tr key={al.id}>
+                          <th scope="row">
+                            <div>{al.studentName}</div>
+                            <div style={{ fontSize: '0.8rem', color: 'var(--muted)', fontWeight: 400 }}>
+                              {al.studentCode ?? al.studentId.slice(0, 8)}
+                            </div>
+                          </th>
+                          <td>
+                            <StatusBadge
+                              status={al.riskLevel}
+                              label={`${al.riskLevel} (${al.riskScore}/100)`}
+                            />
+                          </td>
+                          <td>
+                            <ul className="factor-list">
+                              {al.factors.map((f) => (
+                                <li key={f.code}>
+                                  {f.label} (+{f.contribution})
+                                </li>
                               ))}
                             </ul>
-                          </>
-                        ) : (
-                          <span style={{ color: 'var(--muted)' }}>Chưa có giải thích AI</span>
-                        )}
-                      </td>
-                      <td data-label="Trạng thái / Duyệt">
-                        <div style={{ marginBottom: '0.4rem' }}>
-                          <span className="badge badge-neutral">{al.status}</span>
-                        </div>
-                        <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => handleReviewAlert(al.id, 'ACKNOWLEDGED')}
-                          >
-                            Xác nhận
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => handleReviewAlert(al.id, 'DISMISSED')}
-                          >
-                            Bác bỏ
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                          </td>
+                          <td style={{ fontSize: '0.85rem' }}>
+                            {al.aiExplanation ? (
+                              <>
+                                <p style={{ margin: '0 0 0.35rem' }}>{al.aiExplanation.summary}</p>
+                                <ul className="factor-list" style={{ color: 'var(--muted)' }}>
+                                  {al.aiExplanation.suggestedActions.map((act, idx) => (
+                                    <li key={idx}>{act}</li>
+                                  ))}
+                                </ul>
+                              </>
+                            ) : (
+                              <span style={{ color: 'var(--muted)' }}>Chưa có giải thích AI</span>
+                            )}
+                          </td>
+                          <td>
+                            <StatusBadge status={al.status} />
+                            <div className="action-stack">
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => handleReviewAlert(al.id, 'ACKNOWLEDGED')}
+                              >
+                                Xác nhận
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => handleReviewAlert(al.id, 'RESOLVED')}
+                              >
+                                Đã xử lý
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => handleReviewAlert(al.id, 'DISMISSED')}
+                              >
+                                Bác bỏ
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           </div>
-        </section>
-      )}
+        )}
+      </div>
+
+      {/* Native top-layer citation modal dialog */}
+      <CitationDialog citation={selectedCitation} onClose={() => setSelectedCitation(null)} />
     </main>
   );
 }

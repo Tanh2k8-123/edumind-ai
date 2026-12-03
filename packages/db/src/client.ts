@@ -5,7 +5,7 @@ import * as schema from './schema';
 export type EduMindDb = NodePgDatabase<typeof schema>;
 
 export function needsPgSsl(connectionString: string): boolean {
-  return /sslmode=require|neon\.tech|supabase\.co|render\.com/i.test(connectionString);
+  return /sslmode=require/i.test(connectionString);
 }
 
 export function createDbClient(connectionString: string): { db: EduMindDb; pool: Pool } {

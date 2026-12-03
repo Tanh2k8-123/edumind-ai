@@ -1,6 +1,6 @@
 # EduMind AI — Hybrid RAG Retrieval & Refusal Evaluation Report
 
-- **Generated:** 2026-12-02T05:21:26.600Z
+- **Generated:** 2026-12-03T08:30:41.828Z
 - **Indexed Chunks:** 9
 - **Retrieval Hit@5:** 100.0% (9/9)
 - **Mean Reciprocal Rank (MRR):** 1.000

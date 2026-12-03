@@ -1,59 +1,87 @@
-# Hướng dẫn Triển khai (Local Docker & Free-Tier Production)
+# Hướng dẫn Chạy Local (Docker Compose, Web UI, API, Worker & MCP)
 
-## 1. Chạy toàn bộ hạ tầng Local bằng 1 lệnh
+## 1. Yêu cầu môi trường
+
+- **Node.js** `>= 22` và **pnpm** `11.x`
+- **Docker** & **Docker Compose** (để chạy PostgreSQL + `pgvector`, MongoDB, Redis và tùy chọn Langfuse)
+
+## 2. Khởi chạy hạ tầng Local bằng Docker Compose
 
 ```bash
-# 1. Tạo file .env từ mẫu (điền GEMINI_API_KEY để dùng Gemini thật, hoặc đặt LLM_PROVIDER=mock)
+# 1. Tạo file .env từ mẫu (điền GEMINI_API_KEY để dùng Gemini thật, hoặc đặt LLM_PROVIDER=mock để chạy offline)
 cp .env.example .env
 
-# 2. Khởi chạy Postgres (pgvector) + MongoDB + Redis
+# 2. Khởi chạy PostgreSQL (pgvector) + MongoDB + Redis
 pnpm infra:up
-# Hoặc chạy kèm Langfuse UI (http://localhost:3005):
-pnpm infra:up:full
 
-# 3. Cài dependencies, chạy migration & seed 200 SV + 5 môn học
+# (Tùy chọn) Chạy kèm Langfuse Observability UI tại http://localhost:3005
+pnpm infra:up:full
+```
+
+## 3. Cài dependencies, Migrate & Seed dữ liệu mẫu
+
+```bash
 pnpm install
 pnpm db:migrate
 pnpm db:seed
+```
 
-# 4. Chạy API (3001), Worker nền, và Web UI (3000) ở 3 terminal
+Lệnh `pnpm db:seed` khởi tạo sẵn:
+- **5 môn học** cùng bộ tài liệu mẫu (`data/sample-docs/`)
+- **200 sinh viên**, dữ liệu điểm danh/bài tập và các tài khoản mẫu (mật khẩu mặc định `EduMind@2026`):
+  - Giảng viên: `lecturer.ai@cmc.edu.vn`
+  - Sinh viên: `sv001@cmc.edu.vn`
+  - Quản trị viên: `admin@cmc.edu.vn`
+
+## 4. Khởi chạy các dịch vụ Local
+
+Mở 3 terminal riêng biệt (hoặc chạy song song):
+
+```bash
+# Terminal 1 — NestJS API Server (http://localhost:3001/api/v1)
 pnpm dev:api
+
+# Terminal 2 — BullMQ Async Worker (parse PDF/DOCX/PPTX & quét cảnh báo sớm 02:00 mỗi ngày)
 pnpm dev:worker
+
+# Terminal 3 — Next.js Web UI (http://localhost:3000)
 pnpm dev:web
 ```
 
-- **Web Demo UI:** `http://localhost:3000`
-- **Swagger OpenAPI:** `http://localhost:3001/docs`
-- **Langfuse LLMOps:** `http://localhost:3005` (khi bật profile `observability`)
+### Địa chỉ truy cập Local
+- **Web Application:** `http://localhost:3000`
+- **REST API Base:** `http://localhost:3001/api/v1`
+- **Swagger OpenAPI Docs:** `http://localhost:3001/docs`
+- **Langfuse LLMOps (khi bật `infra:up:full`):** `http://localhost:3005`
 
-## 2. Kết nối MCP Server (`apps/mcp`) với MCP Inspector hoặc Claude Desktop
+## 5. Kết nối MCP Server (`apps/mcp`) Local
 
 ```bash
-# Lấy JWT token của sinh viên hoặc giảng viên từ POST /api/v1/auth/login
+# Build MCP server
 pnpm --filter @edumind/mcp build
 
-# Kiểm thử trực tiếp bằng MCP Inspector
+# Lấy JWT access token từ POST http://localhost:3001/api/v1/auth/login rồi kiểm thử với MCP Inspector:
 EDUMIND_API_URL=http://localhost:3001/api/v1 \
 EDUMIND_USER_TOKEN="<JWT_ACCESS_TOKEN>" \
 npx @modelcontextprotocol/inspector node apps/mcp/dist/index.js
 ```
 
-## 3. Deploy Frontend (`apps/web`) lên Vercel (Monorepo)
+Tham khảo thêm cấu hình mẫu cho Claude Desktop tại [`apps/mcp/claude_desktop_config.example.json`](../apps/mcp/claude_desktop_config.example.json).
 
-Trong Vercel Project Settings (`Settings → Build and Deployment`):
-1. **Root Directory:** đặt thành `apps/web` (bắt buộc cho pnpm monorepo để Vercel tự nhận Next.js và dùng [`apps/web/vercel.json`](../apps/web/vercel.json)).
-2. **Framework Preset:** `Next.js` (tự động nhận).
-3. **Environment Variables:**
-   - Thêm biến `NEXT_PUBLIC_API_URL=https://<api-domain>/api/v1` trỏ tới Backend (`apps/api`), đồng thời thêm domain Vercel (`https://<your-app>.vercel.app`) vào biến `CORS_ORIGINS` ở phía Backend.
+## 6. Kiểm thử & Đánh giá Local
 
-## 4. Triển khai Backend Free-Tier (Cloud Run / VPS)
+```bash
+pnpm typecheck      # Kiểm tra TypeScript toàn monorepo
+pnpm lint           # Kiểm tra ESLint
+pnpm test           # Unit tests (shared, api, worker, mcp)
+pnpm test:e2e       # Supertest E2E tests cho API
+pnpm eval:redteam   # Đánh giá bảo mật OWASP LLM Red-Team
+pnpm eval:rag       # Đánh giá Hybrid RAG Retrieval & Refusal
+pnpm build          # Build production toàn bộ 6 workspace
+```
 
-- **Database Free-Tier:**
-  - PostgreSQL + `pgvector`: **Neon** hoặc **Supabase** (free tier hỗ trợ sẵn `vector` + `unaccent`).
-  - MongoDB: **MongoDB Atlas M0** (miễn phí).
-  - Redis: **Upstash Redis** (free tier).
-  - Langfuse: **Langfuse Cloud Hobby** (miễn phí 50k observations/tháng).
-- **Compute:**
-  - `apps/api`: build `docker/Dockerfile.api` → deploy lên **Google Cloud Run** (`--port 3001`, `--min-instances 0`).
-  - `apps/web`: deploy lên **Vercel** với `NEXT_PUBLIC_API_URL=https://<api-url>/api/v1`.
-  - `apps/worker`: chạy trên 1 VPS nhỏ (Oracle Free Tier / Railway / Render Worker) dùng chung `DATABASE_URL` và `REDIS_URL`.
+## 7. Dừng hạ tầng Docker Local
+
+```bash
+pnpm infra:down
+```
